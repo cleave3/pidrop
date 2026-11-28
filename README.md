@@ -25,7 +25,7 @@ PiDrop is a mobile-first Pi Network digital drops marketplace and creator tip ja
 
 ## cPanel Auto-Deployment Setup
 
-Configure these **GitHub Repository Secrets**:
+Configure these **GitHub Secrets** (under the `staging` Environment or Repository Secrets):
 - `CPANEL_SSH_HOST` — Your cPanel server hostname or IP
 - `CPANEL_SSH_PORT` — SSH port (usually `22` or custom cPanel port)
 - `CPANEL_SSH_USER` — cPanel SSH username
