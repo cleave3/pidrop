@@ -30,6 +30,7 @@ Configure these **GitHub Repository Secrets**:
 - `CPANEL_SSH_PORT` — SSH port (usually `22` or custom cPanel port)
 - `CPANEL_SSH_USER` — cPanel SSH username
 - `CPANEL_SSH_KEY` — Private SSH deploy key
+- `CPANEL_SSH_PASSPHRASE` — Optional SSH key passphrase (required if `CPANEL_SSH_KEY` is passphrase-protected)
 - `CPANEL_BACKEND_DIR` — Absolute path to your cPanel Node.js app root (e.g. `/home/<user>/pidrop-api`)
 - `CPANEL_FRONTEND_DIR` — Optional absolute path to your frontend web root (e.g. `/home/<user>/public_html`)
 

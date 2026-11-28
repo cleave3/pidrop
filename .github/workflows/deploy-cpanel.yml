@@ -68,9 +68,10 @@ jobs:
           name: pidrop-frontend-dist
           path: deploy/frontend
 
-      - name: Configure SSH key
+      - name: Configure SSH key (with optional passphrase)
         env:
           CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          CPANEL_SSH_PASSPHRASE: ${{ secrets.CPANEL_SSH_PASSPHRASE }}
           CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
           CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
         run: |
@@ -79,8 +80,27 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
           printf '%s\n' "$CPANEL_SSH_KEY" > ~/.ssh/cpanel_deploy_key
           chmod 600 ~/.ssh/cpanel_deploy_key
+
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+
+          if [ -n "$CPANEL_SSH_PASSPHRASE" ]; then
+            ASKPASS_SCRIPT="$(mktemp)"
+            printf '#!/bin/sh\nprintf "%%s\\n" "$CPANEL_SSH_PASSPHRASE"\n' > "$ASKPASS_SCRIPT"
+            chmod 700 "$ASKPASS_SCRIPT"
+            DISPLAY=":0" SSH_ASKPASS="$ASKPASS_SCRIPT" SSH_ASKPASS_REQUIRE=force \
+              setsid ssh-add ~/.ssh/cpanel_deploy_key </dev/null
+            rm -f "$ASKPASS_SCRIPT"
+          else
+            ssh-add ~/.ssh/cpanel_deploy_key </dev/null
+          fi
+
+          ssh-add -L > ~/.ssh/cpanel_deploy_key.pub
+          rm -f ~/.ssh/cpanel_deploy_key
           ssh-keyscan -p "$CPANEL_SSH_PORT" -H "$CPANEL_SSH_HOST" >> ~/.ssh/known_hosts
 
       - name: Rsync backend and reload Passenger
@@ -91,7 +111,7 @@ jobs:
           CPANEL_BACKEND_DIR: ${{ secrets.CPANEL_BACKEND_DIR }}
           CPANEL_NODE_BIN_DIR: ${{ vars.CPANEL_NODE_BIN_DIR || '' }}
         run: |
-          ssh -i ~/.ssh/cpanel_deploy_key -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" \
+          ssh -i ~/.ssh/cpanel_deploy_key.pub -o IdentitiesOnly=yes -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" \
             "mkdir -p '${CPANEL_BACKEND_DIR}/data' '${CPANEL_BACKEND_DIR}/storage/uploads' '${CPANEL_BACKEND_DIR}/tmp'"
 
           rsync -az --delete \
@@ -100,15 +120,18 @@ jobs:
             --exclude='storage/' \
             --exclude='node_modules/' \
             --exclude='tmp/' \
-            -e "ssh -i ~/.ssh/cpanel_deploy_key -p ${CPANEL_SSH_PORT}" \
+            -e "ssh -i ~/.ssh/cpanel_deploy_key.pub -o IdentitiesOnly=yes -p ${CPANEL_SSH_PORT}" \
             deploy/backend/ "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}:${CPANEL_BACKEND_DIR}/"
 
-          ssh -i ~/.ssh/cpanel_deploy_key -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" bash -s <<'EOF'
+          ssh -i ~/.ssh/cpanel_deploy_key.pub -o IdentitiesOnly=yes -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" \
+            bash -s -- "$CPANEL_BACKEND_DIR" "$CPANEL_NODE_BIN_DIR" <<'EOF'
             set -e
-            if [ -n "$CPANEL_NODE_BIN_DIR" ]; then
-              export PATH="$CPANEL_NODE_BIN_DIR:$PATH"
+            TARGET_BACKEND_DIR="$1"
+            TARGET_NODE_BIN_DIR="$2"
+            if [ -n "$TARGET_NODE_BIN_DIR" ]; then
+              export PATH="$TARGET_NODE_BIN_DIR:$PATH"
             fi
-            cd "${CPANEL_BACKEND_DIR}"
+            cd "$TARGET_BACKEND_DIR"
             if command -v yarn >/dev/null 2>&1; then
               yarn install --production --frozen-lockfile
             else
@@ -132,5 +155,12 @@ jobs:
           rsync -az --delete \
             --exclude='validation-key.txt' \
             --exclude='.well-known/' \
-            -e "ssh -i ~/.ssh/cpanel_deploy_key -p ${CPANEL_SSH_PORT}" \
+            -e "ssh -i ~/.ssh/cpanel_deploy_key.pub -o IdentitiesOnly=yes -p ${CPANEL_SSH_PORT}" \
             deploy/frontend/ "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}:${CPANEL_FRONTEND_DIR}/"
+
+      - name: Stop ssh-agent
+        if: always()
+        run: |
+          if [ -n "$SSH_AGENT_PID" ]; then
+            kill "$SSH_AGENT_PID" 2>/dev/null || true
+          fi
