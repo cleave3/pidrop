@@ -22,6 +22,9 @@ export const Config = {
   port: Number(process.env.PORT || 4000),
   nodeEnv,
   piApiBaseUrl: (process.env.PI_API_BASE_URL || "https://api.minepi.com/v2").replace(/\/+$/, ""),
+  piAppStudioAuthUrl:
+    process.env.PI_APPSTUDIO_AUTH_URL ||
+    "https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login",
   piNetworkApiKey: process.env.PI_NETWORK_API_KEY || "",
   piWalletSeed: process.env.PI_WALLET_SEED || "",
   payoutMinPi: 0.1,

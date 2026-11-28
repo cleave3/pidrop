@@ -3,9 +3,11 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { authenticateWithPiSdk } from "./services/piSdk";
 
 describe("PiDrop App", () => {
   afterEach(() => {
+    delete window.Pi;
     vi.restoreAllMocks();
   });
 
@@ -59,5 +61,24 @@ describe("PiDrop App", () => {
     await waitFor(() => {
       expect(screen.getByText("Test Pi Guide")).toBeInTheDocument();
     });
+  });
+
+  it("awaits Pi.init({ version: '2.0' }) without sandbox flag and returns only accessToken", async () => {
+    const initMock = vi.fn().mockResolvedValue(undefined);
+    const authMock = vi.fn().mockResolvedValue({
+      accessToken: "pi_token_abc",
+      user: { uid: "spoof_uid", username: "spoof_name" },
+    });
+
+    window.Pi = {
+      init: initMock,
+      authenticate: authMock,
+      createPayment: vi.fn(),
+    };
+
+    const token = await authenticateWithPiSdk();
+    expect(initMock).toHaveBeenCalledWith({ version: "2.0" });
+    expect(authMock).toHaveBeenCalled();
+    expect(token).toBe("pi_token_abc");
   });
 });

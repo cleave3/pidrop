@@ -6,15 +6,21 @@ import { withSpan } from "../../core/tracing";
 import { throwError } from "../../core/utils";
 import { AuthRepository } from "./auth.repository";
 
-interface PiMeResponse {
-  uid?: string;
-  username?: string;
+interface AppStudioLoginResponse {
+  sessionToken?: string;
+  user?: {
+    uid?: string;
+    username?: string;
+  };
 }
 
-async function verifyPiAccessToken(accessToken: string, traceparent?: string): Promise<{ uid: string; username: string }> {
-  return withSpan("pi.auth.verify_me", traceparent, async () => {
+async function exchangePiAccessTokenWithAppStudio(
+  accessToken: string,
+  traceparent?: string
+): Promise<{ uid: string; username: string }> {
+  return withSpan("pi.auth.appstudio_login", traceparent, async () => {
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
     };
     if (traceparent) {
       headers.traceparent = traceparent;
@@ -22,28 +28,35 @@ async function verifyPiAccessToken(accessToken: string, traceparent?: string): P
 
     let response: Response;
     try {
-      response = await fetch(`${Config.piApiBaseUrl}/me`, { method: "GET", headers });
+      response = await fetch(Config.piAppStudioAuthUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ accessToken }),
+      });
     } catch {
-      throwError("Unable to reach Pi Network authentication service.", HTTP_CODES.BAD_GATEWAY);
+      throwError("Unable to reach Pi App Studio authentication service.", HTTP_CODES.BAD_GATEWAY);
     }
 
     if (!response.ok) {
       throwError("Pi authentication verification failed. Please sign in again.", HTTP_CODES.UNAUTHORIZED);
     }
 
-    const payload = (await response.json()) as PiMeResponse;
-    if (!payload?.uid || !payload?.username) {
-      throwError("Pi profile response is missing required identity fields.", HTTP_CODES.BAD_GATEWAY);
+    const payload = (await response.json()) as AppStudioLoginResponse;
+    const uid = payload?.user?.uid;
+    const username = payload?.user?.username;
+    if (!uid || !username) {
+      throwError("App Studio auth response is missing required user identity fields.", HTTP_CODES.BAD_GATEWAY);
     }
 
-    return { uid: String(payload.uid), username: String(payload.username) };
+    return { uid: String(uid), username: String(username) };
   });
 }
 
 export class AuthService {
   static async signInWithPi(req: IRequest) {
+    // Only read accessToken; never trust browser-supplied uid or username.
     const { accessToken } = req.body as { accessToken: string };
-    const piIdentity = await verifyPiAccessToken(accessToken, req.traceparent);
+    const piIdentity = await exchangePiAccessTokenWithAppStudio(accessToken, req.traceparent);
     const user = AuthRepository.upsertPioneer(piIdentity.uid, piIdentity.username);
 
     const token = jwt.sign(

@@ -1,34 +1,43 @@
 import { PiAuthResult, PiIncompletePayment, PiPaymentCallbacks, PiPaymentData, PiSdkInstance } from "../types/pi";
 
-let initialized = false;
+let initPromise: Promise<void> | null = null;
 
 function getSdk(): PiSdkInstance {
   if (typeof window === "undefined" || !window.Pi) {
     throw new Error(
-      "Pi SDK is unavailable here. Open PiDrop inside Pi Sandbox (Staging) or Pi Browser to sign in with Pi."
+      "Pi SDK is unavailable here. Open PiDrop inside Pi Sandbox or Pi Browser to sign in with Pi."
     );
   }
   return window.Pi;
 }
 
-export function ensurePiSdkInitialized(): PiSdkInstance {
+export async function ensurePiSdkInitialized(): Promise<PiSdkInstance> {
   const sdk = getSdk();
-  if (!initialized) {
-    const useSandbox = (import.meta.env.VITE_PI_SANDBOX ?? "true") !== "false";
-    sdk.init({ version: "2.0", sandbox: useSandbox });
-    initialized = true;
+  if (!initPromise) {
+    initPromise = Promise.resolve(sdk.init({ version: "2.0" })).catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
+  await initPromise;
   return sdk;
 }
 
 export async function authenticateWithPiSdk(
   onIncompletePaymentFound?: (payment: PiIncompletePayment) => void
-): Promise<PiAuthResult> {
-  const sdk = ensurePiSdkInitialized();
-  return sdk.authenticate(["username", "payments", "wallet_address"], onIncompletePaymentFound);
+): Promise<string> {
+  const sdk = await ensurePiSdkInitialized();
+  const authResult: PiAuthResult = await sdk.authenticate(
+    ["username", "payments", "wallet_address"],
+    onIncompletePaymentFound
+  );
+  return authResult.accessToken;
 }
 
-export function startPiSdkPayment(paymentData: PiPaymentData, callbacks: PiPaymentCallbacks): void {
-  const sdk = ensurePiSdkInitialized();
+export async function startPiSdkPayment(
+  paymentData: PiPaymentData,
+  callbacks: PiPaymentCallbacks
+): Promise<void> {
+  const sdk = await ensurePiSdkInitialized();
   sdk.createPayment(paymentData, callbacks);
 }

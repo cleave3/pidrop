@@ -9,7 +9,7 @@ const SANDBOX_CSP = [
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data: https:",
   "frame-ancestors 'self' https://*.pinet.com https://*.minepi.com",
-  "connect-src 'self' https://socialchain.app https://api.minepi.com http://localhost:4000",
+  "connect-src 'self' https://socialchain.app http://localhost:4000",
 ].join("; ");
 
 export default defineConfig({

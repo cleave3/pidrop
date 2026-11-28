@@ -13,7 +13,7 @@ export function sandboxHeaders(_req: Request, res: Response, next: NextFunction)
     [
       "default-src 'self'",
       "frame-ancestors 'self' https://*.pinet.com https://*.minepi.com",
-      "connect-src 'self' https://socialchain.app https://api.minepi.com",
+      "connect-src 'self' https://socialchain.app",
     ].join("; ")
   );
   next();

@@ -8,6 +8,8 @@ import { Config } from "../core/config";
 import { initDatabase, setDatabaseForTesting } from "../models/database";
 import { setPiA2UClientForTesting } from "../modules/payouts/payouts.client";
 
+const APP_STUDIO_LOGIN_PATH = "/pi/auth/v1/login";
+
 describe("PiDrop API", () => {
   let tmpDir: string;
   let app: ReturnType<typeof createApp>;
@@ -37,6 +39,7 @@ describe("PiDrop API", () => {
     expect(health.body.data.status).toBe("ok");
     expect(health.headers["x-frame-options"]).toBeUndefined();
     expect(health.headers["content-security-policy"]).toContain("https://*.pinet.com");
+    expect(health.headers["content-security-policy"]).toContain("https://socialchain.app");
 
     const list = await request(app).get("/api/v1/drops");
     expect(list.status).toBe(200);
@@ -49,17 +52,48 @@ describe("PiDrop API", () => {
     expect(res.body.success).toBe(false);
   });
 
-  it("authenticates Pioneer via Pi /me, blocks unpurchased download, and unlocks atomically after U2A payment", async () => {
+  it("ignores browser-supplied uid/username and stores only App Studio identity", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          sessionToken: "appstudio_session_01",
+          user: { uid: "verified_uid_from_studio", username: "verified_pioneer" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const res = await request(app).post("/api/v1/auth/pi").send({
+      accessToken: "valid_pi_access_token_spoof_test",
+      uid: "attacker_spoofed_uid",
+      username: "attacker_spoofed_user",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.user.piUid).toBe("verified_uid_from_studio");
+    expect(res.body.data.user.username).toBe("verified_pioneer");
+
+    const [calledUrl, calledInit] = fetchSpy.mock.calls[0];
+    expect(String(calledUrl)).toBe(Config.piAppStudioAuthUrl);
+    expect(JSON.parse(String(calledInit?.body))).toEqual({
+      accessToken: "valid_pi_access_token_spoof_test",
+    });
+  });
+
+  it("authenticates Pioneer via App Studio, blocks unpurchased download, and unlocks atomically after U2A payment", async () => {
     let lastIntentRef = "";
     let lastAmount = 0;
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/me")) {
-        return new Response(JSON.stringify({ uid: "pi_uid_123", username: "pioneer_alice" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+      if (url.includes(APP_STUDIO_LOGIN_PATH)) {
+        return new Response(
+          JSON.stringify({
+            sessionToken: "appstudio_sess_alice",
+            user: { uid: "pi_uid_123", username: "pioneer_alice" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
       }
       if (url.includes("/payments/pi_pay_001") && (!init?.method || init.method === "GET")) {
         return new Response(
@@ -133,12 +167,18 @@ describe("PiDrop API", () => {
     let buyerIntentRef = "";
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/me")) {
-        const authHeader = String((init?.headers as Record<string, string>)?.Authorization || "");
-        if (authHeader.includes("creator_token")) {
-          return new Response(JSON.stringify({ uid: "pi_uid_creator", username: "pioneer_creator" }), { status: 200 });
+      if (url.includes(APP_STUDIO_LOGIN_PATH)) {
+        const body = JSON.parse(String(init?.body || "{}")) as { accessToken?: string };
+        if (body.accessToken?.includes("creator_token")) {
+          return new Response(
+            JSON.stringify({ sessionToken: "s1", user: { uid: "pi_uid_creator", username: "pioneer_creator" } }),
+            { status: 200 }
+          );
         }
-        return new Response(JSON.stringify({ uid: "pi_uid_buyer", username: "pioneer_buyer" }), { status: 200 });
+        return new Response(
+          JSON.stringify({ sessionToken: "s2", user: { uid: "pi_uid_buyer", username: "pioneer_buyer" } }),
+          { status: 200 }
+        );
       }
       if (url.includes("/payments/pi_pay_sale_1") && (!init?.method || init.method === "GET")) {
         return new Response(
@@ -236,7 +276,6 @@ describe("PiDrop API", () => {
     expect(withdrawAttempt.status).toBe(502);
     const payoutId = withdrawAttempt.body.data.payoutId as number;
 
-    // Idempotent retry of same idempotencyKey returns existing payout without double-debiting
     const retrySameKey = await request(app)
       .post("/api/v1/payouts/withdraw")
       .set("Authorization", `Bearer ${creatorJwt}`)
@@ -259,7 +298,10 @@ describe("PiDrop API", () => {
 
   it("returns 503 explicitly when PI_NETWORK_API_KEY or PI_WALLET_SEED is missing", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ uid: "pi_uid_999", username: "pioneer_bob" }), { status: 200 })
+      new Response(
+        JSON.stringify({ sessionToken: "s_999", user: { uid: "pi_uid_999", username: "pioneer_bob" } }),
+        { status: 200 }
+      )
     );
 
     const authRes = await request(app).post("/api/v1/auth/pi").send({ accessToken: "valid_pi_access_token_999" });

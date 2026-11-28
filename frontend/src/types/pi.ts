@@ -29,7 +29,7 @@ export interface PiPaymentCallbacks {
 }
 
 export interface PiSdkInstance {
-  init: (config: { version: string; sandbox?: boolean }) => void;
+  init: (config: { version: string }) => Promise<void> | void;
   authenticate: (
     scopes: PiScope[],
     onIncompletePaymentFound?: (payment: PiIncompletePayment) => void

@@ -34,10 +34,10 @@ export function usePiAuth() {
 
   const signInMutation = useMutation({
     mutationFn: async () => {
-      const piAuth = await authenticateWithPiSdk(handleIncompletePayment);
+      const accessToken = await authenticateWithPiSdk(handleIncompletePayment);
       return apiRequest<AuthResponse>("/api/v1/auth/pi", {
         method: "POST",
-        body: JSON.stringify({ accessToken: piAuth.accessToken }),
+        body: JSON.stringify({ accessToken }),
       });
     },
     onSuccess: (data) => {
