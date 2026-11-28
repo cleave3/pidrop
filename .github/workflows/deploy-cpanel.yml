@@ -15,7 +15,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Install, test, and build backend
         working-directory: backend
@@ -118,6 +118,7 @@ jobs:
 
           rsync -az --delete \
             --exclude='.env' \
+            --exclude='.htaccess' \
             --exclude='data/' \
             --exclude='storage/' \
             --exclude='node_modules/' \
@@ -155,10 +156,29 @@ jobs:
             fi
 
             cd "$TARGET_BACKEND_DIR"
+            REL_BACKEND_DIR="${TARGET_BACKEND_DIR#$HOME/}"
+            if [ -d node_modules ] && [ ! -L node_modules ]; then
+              rm -rf node_modules
+            fi
+            if [ ! -e node_modules ]; then
+              for VENV_LIB in "$HOME/nodevenv/$REL_BACKEND_DIR"/*/lib; do
+                if [ -d "$VENV_LIB" ]; then
+                  mkdir -p "$VENV_LIB/node_modules"
+                  ln -s "$VENV_LIB/node_modules" node_modules
+                  break
+                fi
+              done
+            fi
+
+            MODULES_ARG=""
+            if [ -L node_modules ]; then
+              MODULES_ARG="--modules-folder $(readlink -f node_modules)"
+            fi
+
             if command -v yarn >/dev/null 2>&1; then
-              yarn install --production --frozen-lockfile
+              yarn install --production --frozen-lockfile $MODULES_ARG
             else
-              npx --yes yarn install --production --frozen-lockfile
+              npx --yes yarn install --production --frozen-lockfile $MODULES_ARG
             fi
             mkdir -p tmp
             touch tmp/restart.txt

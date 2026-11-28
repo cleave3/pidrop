@@ -1,9 +1,74 @@
 import fs from "node:fs";
 import path from "node:path";
-import Database from "better-sqlite3";
+import { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { Config } from "../core/config";
 
-export type SqliteDb = Database.Database;
+export interface SqliteStatement {
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+}
+
+export interface SqliteDb {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  transaction<T>(fn: () => T): () => T;
+  close(): void;
+}
+
+function toSqlParams(params: unknown[]): SQLInputValue[] {
+  return params.map((value) => (value === undefined ? null : (value as SQLInputValue)));
+}
+
+function wrapDatabaseSync(raw: DatabaseSync): SqliteDb {
+  let txDepth = 0;
+
+  return {
+    exec(sql: string) {
+      raw.exec(sql);
+    },
+    prepare(sql: string): SqliteStatement {
+      const stmt = raw.prepare(sql);
+      return {
+        get(...params: unknown[]) {
+          return stmt.get(...toSqlParams(params));
+        },
+        all(...params: unknown[]) {
+          return stmt.all(...toSqlParams(params));
+        },
+        run(...params: unknown[]) {
+          return stmt.run(...toSqlParams(params));
+        },
+      };
+    },
+    transaction<T>(fn: () => T): () => T {
+      return () => {
+        if (txDepth > 0) {
+          return fn();
+        }
+        raw.exec("BEGIN IMMEDIATE");
+        txDepth += 1;
+        try {
+          const result = fn();
+          raw.exec("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            raw.exec("ROLLBACK");
+          } catch {
+            // Ignore rollback error if transaction already aborted.
+          }
+          throw error;
+        } finally {
+          txDepth -= 1;
+        }
+      };
+    },
+    close() {
+      raw.close();
+    },
+  };
+}
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -185,9 +250,9 @@ export function initDatabase(dbPath: string = Config.sqliteDbPath, storageDir: s
   }
   fs.mkdirSync(storageDir, { recursive: true });
 
-  const db = new Database(dbPath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
+  const raw = new DatabaseSync(dbPath);
+  const db = wrapDatabaseSync(raw);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA_SQL);
   ensureUsersBalanceColumn(db);
 
