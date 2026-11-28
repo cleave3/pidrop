@@ -130,9 +130,30 @@ jobs:
             set -e
             TARGET_BACKEND_DIR="$1"
             TARGET_NODE_BIN_DIR="$2"
+
             if [ -n "$TARGET_NODE_BIN_DIR" ]; then
+              if [ -f "$TARGET_NODE_BIN_DIR/activate" ]; then
+                . "$TARGET_NODE_BIN_DIR/activate"
+              fi
               export PATH="$TARGET_NODE_BIN_DIR:$PATH"
+            else
+              REL_BACKEND_DIR="${TARGET_BACKEND_DIR#$HOME/}"
+              for ACTIVATE_FILE in "$HOME/nodevenv/$REL_BACKEND_DIR"/*/bin/activate; do
+                if [ -f "$ACTIVATE_FILE" ]; then
+                  . "$ACTIVATE_FILE"
+                fi
+              done
             fi
+
+            if ! command -v npx >/dev/null 2>&1 && ! command -v yarn >/dev/null 2>&1; then
+              for ALT_BIN in /opt/alt/alt-nodejs24/root/usr/bin /opt/alt/alt-nodejs22/root/usr/bin /opt/alt/alt-nodejs20/root/usr/bin; do
+                if [ -d "$ALT_BIN" ]; then
+                  export PATH="$ALT_BIN:$PATH"
+                  break
+                fi
+              done
+            fi
+
             cd "$TARGET_BACKEND_DIR"
             if command -v yarn >/dev/null 2>&1; then
               yarn install --production --frozen-lockfile
