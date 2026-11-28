@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../services/apiClient";
-import { startPiSdkPayment } from "../services/piSdk";
+import { isPiNetEnvironment, startPiSdkPayment } from "../services/piSdk";
 import { useToastStore } from "../stores/useToastStore";
 import { PaymentIntentResponse } from "../types/domain";
 
@@ -24,6 +24,12 @@ export function usePiPayment(onSuccessCallback?: () => void) {
 
   return useMutation({
     mutationFn: async (input: PaymentInput) => {
+      if (isPiNetEnvironment()) {
+        throw new Error(
+          `Pi Payments are unsupported inside PiNet (*.pinet.com). Open ${window.location.origin} directly inside Pi Browser to pay with Pi.`
+        );
+      }
+
       const intent = await apiRequest<PaymentIntentResponse>("/api/v1/payments/intent", {
         method: "POST",
         body: JSON.stringify(input),

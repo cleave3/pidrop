@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { authenticateWithPiSdk } from "./services/piSdk";
+import { authenticateWithPiSdk, isPiNetEnvironment, startPiSdkPayment } from "./services/piSdk";
 
 describe("PiDrop App", () => {
   afterEach(() => {
@@ -80,5 +80,24 @@ describe("PiDrop App", () => {
     expect(initMock).toHaveBeenCalledWith({ version: "2.0" });
     expect(authMock).toHaveBeenCalled();
     expect(token).toBe("pi_token_abc");
+  });
+
+  it("detects PiNet referrer and blocks startPiSdkPayment with a clear Pi Browser message", async () => {
+    const referrerSpy = vi.spyOn(document, "referrer", "get").mockReturnValue("https://app5828.pinet.com/");
+    expect(isPiNetEnvironment()).toBe(true);
+
+    await expect(
+      startPiSdkPayment(
+        { amount: 1, memo: "Test", metadata: {} },
+        {
+          onReadyForServerApproval: vi.fn(),
+          onReadyForServerCompletion: vi.fn(),
+          onCancel: vi.fn(),
+          onError: vi.fn(),
+        }
+      )
+    ).rejects.toThrow(/Pi Payments are unsupported inside PiNet/i);
+
+    referrerSpy.mockRestore();
   });
 });

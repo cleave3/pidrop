@@ -1,4 +1,4 @@
-import { Award } from "lucide-react";
+import { Award, ExternalLink, Info } from "lucide-react";
 import { useState } from "react";
 import { CategoryFilter } from "./components/CategoryFilter";
 import { CreatorPayoutsPanel } from "./components/CreatorPayoutsPanel";
@@ -19,6 +19,7 @@ import {
 } from "./hooks/useDrops";
 import { usePiAuth } from "./hooks/usePiAuth";
 import { usePiPayment } from "./hooks/usePiPayment";
+import { getPiBrowserDirectUrl, isPiNetEnvironment } from "./services/piSdk";
 import { useAuthStore } from "./stores/useAuthStore";
 import { DigitalDrop } from "./types/domain";
 
@@ -64,6 +65,28 @@ export function App() {
       />
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        {isPiNetEnvironment() && (
+          <div
+            role="status"
+            className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-2.5">
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+              <p>
+                You are viewing PiDrop via <strong>PiNet</strong>. Browsing works here, but Pi Payments require opening{" "}
+                <span className="font-mono font-semibold">{window.location.origin}</span> directly inside{" "}
+                <strong>Pi Browser</strong>.
+              </p>
+            </div>
+            <a
+              href={getPiBrowserDirectUrl()}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-amber-800"
+            >
+              Open in Pi Browser
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        )}
         {activeTab === "store" ? (
           <>
             <HeroSearch
