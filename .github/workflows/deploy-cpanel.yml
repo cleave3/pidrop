@@ -1,0 +1,136 @@
+name: Deploy to cPanel (SSH)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  verify-and-build:
+    name: Verify & Build Artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install, test, and build backend
+        working-directory: backend
+        run: |
+          yarn install --frozen-lockfile
+          yarn typecheck
+          yarn test
+          yarn build
+
+      - name: Install, test, and build frontend
+        working-directory: frontend
+        env:
+          VITE_PI_SANDBOX: ${{ vars.VITE_PI_SANDBOX || 'true' }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+        run: |
+          yarn install --frozen-lockfile
+          yarn typecheck
+          yarn test
+          yarn build
+
+      - name: Package backend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pidrop-backend-dist
+          path: |
+            backend/dist
+            backend/package.json
+            backend/yarn.lock
+            backend/app.js
+            backend/.env.example
+
+      - name: Package frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pidrop-frontend-dist
+          path: frontend/dist
+
+  deploy-cpanel:
+    name: Sync & Restart on cPanel
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pidrop-backend-dist
+          path: deploy/backend
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pidrop-frontend-dist
+          path: deploy/frontend
+
+      - name: Configure SSH key
+        env:
+          CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+        run: |
+          if [ -z "$CPANEL_SSH_KEY" ] || [ -z "$CPANEL_SSH_HOST" ]; then
+            echo "Missing CPANEL_SSH_KEY or CPANEL_SSH_HOST secret."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$CPANEL_SSH_KEY" > ~/.ssh/cpanel_deploy_key
+          chmod 600 ~/.ssh/cpanel_deploy_key
+          ssh-keyscan -p "$CPANEL_SSH_PORT" -H "$CPANEL_SSH_HOST" >> ~/.ssh/known_hosts
+
+      - name: Rsync backend and reload Passenger
+        env:
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          CPANEL_SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          CPANEL_BACKEND_DIR: ${{ secrets.CPANEL_BACKEND_DIR }}
+          CPANEL_NODE_BIN_DIR: ${{ vars.CPANEL_NODE_BIN_DIR || '' }}
+        run: |
+          ssh -i ~/.ssh/cpanel_deploy_key -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" \
+            "mkdir -p '${CPANEL_BACKEND_DIR}/data' '${CPANEL_BACKEND_DIR}/storage/uploads' '${CPANEL_BACKEND_DIR}/tmp'"
+
+          rsync -az --delete \
+            --exclude='.env' \
+            --exclude='data/' \
+            --exclude='storage/' \
+            --exclude='node_modules/' \
+            --exclude='tmp/' \
+            -e "ssh -i ~/.ssh/cpanel_deploy_key -p ${CPANEL_SSH_PORT}" \
+            deploy/backend/ "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}:${CPANEL_BACKEND_DIR}/"
+
+          ssh -i ~/.ssh/cpanel_deploy_key -p "$CPANEL_SSH_PORT" "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}" bash -s <<'EOF'
+            set -e
+            if [ -n "$CPANEL_NODE_BIN_DIR" ]; then
+              export PATH="$CPANEL_NODE_BIN_DIR:$PATH"
+            fi
+            cd "${CPANEL_BACKEND_DIR}"
+            if command -v yarn >/dev/null 2>&1; then
+              yarn install --production --frozen-lockfile
+            else
+              npx --yes yarn install --production --frozen-lockfile
+            fi
+            mkdir -p tmp
+            touch tmp/restart.txt
+          EOF
+
+      - name: Rsync frontend static bundle (optional if CPANEL_FRONTEND_DIR is set)
+        env:
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          CPANEL_SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          CPANEL_FRONTEND_DIR: ${{ secrets.CPANEL_FRONTEND_DIR }}
+        run: |
+          if [ -z "$CPANEL_FRONTEND_DIR" ]; then
+            echo "CPANEL_FRONTEND_DIR not set; skipping frontend rsync."
+            exit 0
+          fi
+          rsync -az --delete \
+            --exclude='validation-key.txt' \
+            --exclude='.well-known/' \
+            -e "ssh -i ~/.ssh/cpanel_deploy_key -p ${CPANEL_SSH_PORT}" \
+            deploy/frontend/ "${CPANEL_SSH_USER}@${CPANEL_SSH_HOST}:${CPANEL_FRONTEND_DIR}/"
